@@ -38,6 +38,17 @@ review system, notification workflow, security controls, testing, and rollout pl
 - SMS or push notifications.
 - Daily or weekly digest scheduling in the initial release.
 
+### 3.1 Non-Goal Rationale
+
+| Non-goal                                                 | Reason                                                                                                                                                | Related area                                                                                                                                         |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenSearch integration or OpenSearch percolator          | The expected initial volume does not justify a second datastore, and the product API can be kept independent of the matching implementation.          | [Postgres for the Initial Implementation](#61-postgres-for-the-initial-implementation), [OpenSearch Reconsideration](#21-opensearch-reconsideration) |
+| Replacing the existing listing search implementation     | Saved searches should match the existing user-facing listing-search behavior instead of introducing a parallel search experience in the first pass.   | [Canonical Filter Contract](#8-canonical-filter-contract), [Matching Semantics](#9-matching-semantics)                                               |
+| Relevance ranking, stemming, synonyms, or typo tolerance | The MVP is deterministic alert matching, not search-quality expansion. These features would change match expectations and are better evaluated later. | [Matching Semantics](#9-matching-semantics), [OpenSearch Reconsideration](#21-opensearch-reconsideration)                                            |
+| Alerting on draft or archived listings                   | Alerts should only notify users about public, actionable listings. Draft and archived listings are not eligible for new matches.                      | [Reverse Matching](#72-reverse-matching), [Consistency and Failure Handling](#14-consistency-and-failure-handling)                                   |
+| SMS or push notifications                                | The first release uses the existing email provider and in-app match visibility. Additional channels require separate consent, templates, and retries. | [Current System Context](#5-current-system-context), [Notification Delivery](#74-notification-delivery)                                              |
+| Daily or weekly digest scheduling in the initial release | The first release creates durable per-listing matches and sends alert emails from the queue. Digest batching can be layered on later if needed.       | [Separate Matching from Delivery](#64-separate-matching-from-delivery), [Remaining Deployment Decisions](#22-remaining-deployment-decisions)         |
+
 ## 4. Terminology
 
 - **Saved search:** A user-owned, normalized snapshot of listing filters.
