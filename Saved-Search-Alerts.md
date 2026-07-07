@@ -20,7 +20,8 @@ review system, notification workflow, security controls, testing, and rollout pl
 
 - Allow an authenticated user to create, read, update, and delete their own saved searches.
 - Allow a user to enable or pause alerts for a saved search.
-- Match newly published listings against eligible saved searches.
+- Match newly published listings and match-relevant updates to already-published listings against
+  eligible saved searches.
 - Prevent duplicate matches and duplicate notifications.
 - Support built-in listing filters and supported admin-configured custom fields.
 - Detect when custom-field changes make a saved search invalid.
@@ -34,7 +35,6 @@ review system, notification workflow, security controls, testing, and rollout pl
 - Replacing the existing listing search implementation.
 - Relevance ranking, stemming, synonyms, or typo tolerance.
 - Alerting on draft or archived listings.
-- Alerting on every update to an already-published listing in the initial release.
 - SMS or push notifications.
 - Daily or weekly digest scheduling in the initial release.
 
@@ -42,7 +42,7 @@ review system, notification workflow, security controls, testing, and rollout pl
 
 - **Saved search:** A user-owned, normalized snapshot of listing filters.
 - **Alert:** A saved search for which the user has enabled notification matching.
-- **Reverse matching:** Evaluating one new listing against existing saved searches.
+- **Reverse matching:** Evaluating one new or updated listing against existing saved searches.
 - **Match:** A durable association between a saved search and a listing that satisfied it.
 - **Review issue:** A structured explanation that a saved filter is no longer valid.
 - **Effective state:** The state presented to clients, derived from `alertsEnabled` and
@@ -105,61 +105,81 @@ alert that was enabled before review resumes after successful correction.
 
 ### 6.4 Separate Matching from Delivery
 
-Reverse matching creates durable match rows. A separate notification process delivers email and
+Reverse matching creates durable match rows. Those rows are also the Postgres-backed job queue for
+notification delivery. A separate notification process claims eligible rows, delivers email, and
 records the result. Publication must never send email directly.
+
+### 6.5 User-Owned Saved Searches
+
+Each saved search is a user-owned object. The row stores the user's name, alert preference, review
+state, filters, and match history. The primary identity is the UUID; saved-search names do not need a
+uniqueness constraint.
+
+Two users with identical criteria should still have two `saved_searches` rows in the initial
+implementation. This keeps ownership, edit, delete, review, and notification behavior simple. A
+future optimization may compute a canonical filter hash to batch evaluation for identical criteria,
+or introduce separate `saved_search_definitions` and `saved_search_subscriptions` tables if measured
+volume warrants it.
 
 ## 7. Functional Requirements
 
 ### 7.1 Saved Search Management
 
-- `FR-SS-01`: An authenticated user can save the current supported listing filters with a name.
-- `FR-SS-02`: A user can list, retrieve, rename, update, and delete their own saved searches.
-- `FR-SS-03`: A user cannot read or modify another user's saved searches.
-- `FR-SS-04`: A user can enable or disable alerts independently for each saved search.
-- `FR-SS-05`: Applying a saved search restores supported filters to the listing-search UI and URL.
-- `FR-SS-06`: Pagination, result limit, display mode, and sort order are not alert criteria and must
-  not be stored in normalized filters.
-- `FR-SS-07`: Saved filters must be validated and normalized on every create or update.
-- `FR-SS-08`: Empty values and unsupported filter keys must be rejected or removed according to the
-  shared schema; they must not be persisted as arbitrary JSON.
+- An authenticated user can save the current supported listing filters with a name.
+- A user can list, retrieve, rename, update, and delete their own saved searches.
+- A user cannot read or modify another user's saved searches.
+- A user can enable or disable alerts independently for each saved search.
+- Applying a saved search restores supported filters to the listing-search UI and URL.
+- Pagination, result limit, display mode, and sort order are not alert criteria and must not be
+  stored in normalized filters.
+- Saved filters must be validated and normalized on every create or update.
+- Empty values and unsupported filter keys must be rejected or removed according to the shared schema;
+  they must not be persisted as arbitrary JSON.
+- Saved-search names do not need to be unique. The UUID is the durable identifier.
 
 ### 7.2 Reverse Matching
 
-- `FR-RM-01`: Reverse matching runs when a listing transitions from a non-published state to
-  `published`.
-- `FR-RM-02`: Only saved searches with alerts enabled and no review issues are eligible.
-- `FR-RM-03`: Only the final committed version of a published listing is evaluated.
-- `FR-RM-04`: One match row is created for every eligible saved search satisfied by the listing.
-- `FR-RM-05`: Reprocessing the same listing is idempotent and does not create duplicate matches.
-- `FR-RM-06`: Draft and archived listings never generate matches.
-- `FR-RM-07`: One malformed saved search must not prevent other searches from being evaluated.
-- `FR-RM-08`: A malformed saved search discovered during matching is marked for review and excluded
-  from matching.
+- Reverse matching runs when a listing transitions from a non-published state to `published`.
+- Reverse matching also runs when an already-published listing changes any field that can affect
+  matching.
+- Only saved searches with alerts enabled and no review issues are eligible.
+- Only the final committed version of a published listing is evaluated.
+- One match row is created for every eligible saved search satisfied by the listing.
+- Reprocessing the same listing is idempotent and does not create duplicate matches.
+- Draft and archived listings never generate new matches.
+- When a published listing is archived, pending or failed notification rows for that listing may be
+  canceled. Sent matches remain historical records and are not retracted.
+- When a published listing update causes a previously pending or failed match to no longer satisfy a
+  saved search, that notification row should be canceled. If the same listing later satisfies the
+  search again before notification, the row can be reactivated to pending through the same idempotent
+  upsert path.
+- One malformed saved search must not prevent other searches from being evaluated.
+- A malformed saved search discovered during matching is marked for review and excluded from
+  matching.
 
 ### 7.3 Custom-Field Review
 
-- `FR-RV-01`: Only public and filterable custom fields can be saved as alert criteria.
-- `FR-RV-02`: Saved criteria reference stable custom-field keys and stable option values, never
-  display labels.
-- `FR-RV-03`: Relevant custom-field changes trigger an audit of saved searches that reference the
-  changed key.
-- `FR-RV-04`: Invalid saved searches receive one or more structured review issues.
-- `FR-RV-05`: A search with review issues remains visible and editable but cannot generate matches.
-- `FR-RV-06`: Updating a saved search revalidates all filters against current definitions.
-- `FR-RV-07`: A valid update clears all resolved review issues.
-- `FR-RV-08`: Renaming a field label or option label does not trigger review when stable keys and
-  values are unchanged.
+- Only public and filterable custom fields can be saved as alert criteria.
+- Saved criteria reference stable custom-field keys and stable option values, never display labels.
+- Relevant custom-field changes trigger an audit of saved searches that reference the changed key.
+- Invalid saved searches receive one or more structured review issues.
+- A search with review issues remains visible and editable but cannot generate matches.
+- Updating a saved search revalidates all filters against current definitions.
+- A valid update clears all resolved review issues.
+- Renaming a field label or option label does not trigger review when stable keys and values are
+  unchanged.
 
 ### 7.4 Notification Delivery
 
-- `FR-NT-01`: Every newly created match starts in a pending notification state.
-- `FR-NT-02`: A worker or scheduled command processes pending matches outside the publication request.
-- `FR-NT-03`: Successful delivery records the delivery time and is never resent automatically.
-- `FR-NT-04`: Failed delivery records a safe error summary and remains retryable.
-- `FR-NT-05`: Concurrent workers cannot successfully deliver the same match twice.
-- `FR-NT-06`: Deleting a saved search deletes its matches and prevents future notifications.
-- `FR-NT-07`: Notification content includes the saved-search name and matched listing, but does not
-  expose private listing or user data.
+- Newly created matches are visible in-app and start in a pending email notification state.
+- A worker or scheduled command processes pending matches outside the publication request.
+- Successful email delivery records the delivery time and is never resent automatically.
+- Failed delivery records a safe error summary and remains retryable until the maximum attempt count
+  is reached.
+- Concurrent workers cannot successfully deliver the same match twice.
+- Deleting a saved search deletes its matches and prevents future notifications.
+- Notification content includes the saved-search name and matched listing, but does not expose private
+  listing or user data.
 
 ## 8. Canonical Filter Contract
 
@@ -169,21 +189,22 @@ Currency is stored in cents and dates use `YYYY-MM-DD`.
 ```ts
 type SavedSearchFiltersV1 = {
   version: 1;
-  location?: string;
-  search?: string;
+  query?: string;
   minPriceCents?: number;
   maxPriceCents?: number;
   bedrooms?: { value: number; operator: "eq" | "gte" };
   bathrooms?: { value: number; operator: "eq" | "gte" };
   availableBy?: string;
   accessibility?: boolean;
-  customFields?: Record<string, boolean | number | string | string[]>;
+  customFields?: Record<string, boolean | string | string[]>;
 };
 ```
 
 Normalization requirements:
 
 - trim text and omit empty strings
+- normalize current `search` and `location` UI or URL inputs into one canonical `query` field,
+  preserving the current listing service precedence of `search` over `location`
 - case-normalize only where existing listing-search semantics do so
 - convert dollar values to integer cents
 - reject negative or unsafe numeric values
@@ -201,18 +222,17 @@ Existing saved rows must be migrated or lazily upgraded before they can become a
 All configured criteria use logical AND. A listing must satisfy every criterion in the saved search.
 An empty saved search is invalid for alerts.
 
-| Filter          | Match rule                                                                                   |
-| --------------- | -------------------------------------------------------------------------------------------- |
-| `location`      | Case-insensitive substring match using the same searchable location fields as listing search |
-| `search`        | Case-insensitive substring match across the same fields as current listing keyword search    |
-| `minPriceCents` | Listing monthly rent is greater than or equal to the value                                   |
-| `maxPriceCents` | Listing monthly rent is less than or equal to the value                                      |
-| `bedrooms.eq`   | Listing bedrooms equal the value                                                             |
-| `bedrooms.gte`  | Listing bedrooms are greater than or equal to the value                                      |
-| `bathrooms.eq`  | Listing bathrooms equal the value                                                            |
-| `bathrooms.gte` | Listing bathrooms are greater than or equal to the value                                     |
-| `availableBy`   | Listing availability date is on or before the requested date                                 |
-| `accessibility` | Use the same definition as the existing public listing filter                                |
+| Filter          | Match rule                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `query`         | Case-insensitive substring match across the same fields as current listing search behavior |
+| `minPriceCents` | Listing monthly rent is greater than or equal to the value                                 |
+| `maxPriceCents` | Listing monthly rent is less than or equal to the value                                    |
+| `bedrooms.eq`   | Listing bedrooms equal the value                                                           |
+| `bedrooms.gte`  | Listing bedrooms are greater than or equal to the value                                    |
+| `bathrooms.eq`  | Listing bathrooms equal the value                                                          |
+| `bathrooms.gte` | Listing bathrooms are greater than or equal to the value                                   |
+| `availableBy`   | Listing availability date is on or before the requested date                               |
+| `accessibility` | Use the same definition as the existing public listing filter                              |
 
 Price and date boundaries are inclusive. Missing listing values fail criteria that require those
 values.
@@ -223,14 +243,14 @@ behavioral drift.
 
 ### 9.1 Custom-Field Semantics
 
-| Field type     | Initial alert behavior                                       |
-| -------------- | ------------------------------------------------------------ |
-| `boolean`      | Exact equality                                               |
-| `select`       | Listing value equals the saved option value                  |
-| `multi_select` | Listing contains all saved option values                     |
-| `number`       | Unsupported until an exact/range UI contract is defined      |
-| `date`         | Unsupported until an operator contract is defined            |
-| `text`         | Unsupported until exact versus substring behavior is defined |
+| Field type     | Initial alert behavior                      |
+| -------------- | ------------------------------------------- |
+| `boolean`      | Exact equality                              |
+| `select`       | Listing value equals the saved option value |
+| `multi_select` | Listing contains all saved option values    |
+| `number`       | Not supported in the first release          |
+| `date`         | Not supported in the first release          |
+| `text`         | Not supported in the first release          |
 
 Attempting to save an unsupported custom-field type returns a validation error. Existing searches
 that become unsupported receive a review issue.
@@ -309,17 +329,17 @@ digest design.
 
 Add a table with:
 
-| Column                         | Type        | Requirement                                      |
-| ------------------------------ | ----------- | ------------------------------------------------ |
-| `id`                           | uuid        | Primary key, generated by default                |
-| `saved_search_id`              | uuid        | Not null, FK to `saved_searches`, cascade delete |
-| `listing_id`                   | uuid        | Not null, FK to `listings`, cascade delete       |
-| `matched_at`                   | timestamptz | Not null, default now                            |
-| `notification_status`          | enum        | `pending`, `processing`, `sent`, or `failed`     |
-| `notification_attempts`        | integer     | Not null, default `0`                            |
-| `next_notification_attempt_at` | timestamptz | Nullable retry time                              |
-| `notified_at`                  | timestamptz | Nullable delivery time                           |
-| `notification_error`           | text        | Nullable sanitized error summary                 |
+| Column                         | Type        | Requirement                                              |
+| ------------------------------ | ----------- | -------------------------------------------------------- |
+| `id`                           | uuid        | Primary key, generated by default                        |
+| `saved_search_id`              | uuid        | Not null, FK to `saved_searches`, cascade delete         |
+| `listing_id`                   | uuid        | Not null, FK to `listings`, cascade delete               |
+| `matched_at`                   | timestamptz | Not null, default now                                    |
+| `notification_status`          | enum        | `pending`, `processing`, `sent`, `failed`, or `canceled` |
+| `notification_attempts`        | integer     | Not null, default `0`                                    |
+| `next_notification_attempt_at` | timestamptz | Nullable retry time                                      |
+| `notified_at`                  | timestamptz | Nullable delivery time                                   |
+| `notification_error`           | text        | Nullable sanitized error summary                         |
 
 Constraints and indexes:
 
@@ -329,19 +349,23 @@ Constraints and indexes:
 
 Do not duplicate `user_id` on the match row. Ownership is authoritative through `saved_search_id`.
 
+`saved_search_matches` also acts as the notification job table. Rows in `pending` or retryable
+`failed` state are eligible for worker claiming. Rows in `canceled` are retained for auditability and
+in-app history, but are not delivered by email.
+
 ## 12. API Requirements
 
 All endpoints require an active authenticated session. Item endpoints must scope repository queries by
 both saved-search ID and current user ID.
 
-| Method   | Endpoint                           | Behavior                                                                    |
-| -------- | ---------------------------------- | --------------------------------------------------------------------------- |
-| `GET`    | `/api/saved-searches`              | List the current user's saved searches                                      |
-| `POST`   | `/api/saved-searches`              | Validate, normalize, and create a saved search                              |
-| `GET`    | `/api/saved-searches/[id]`         | Get one owned saved search                                                  |
-| `PATCH`  | `/api/saved-searches/[id]`         | Rename, change filters, or change alert preference                          |
-| `DELETE` | `/api/saved-searches/[id]`         | Delete one owned saved search and its matches                               |
-| `GET`    | `/api/saved-searches/[id]/matches` | List matched listings for the owned search, if match visibility is included |
+| Method   | Endpoint                           | Behavior                                           |
+| -------- | ---------------------------------- | -------------------------------------------------- |
+| `GET`    | `/api/saved-searches`              | List the current user's saved searches             |
+| `POST`   | `/api/saved-searches`              | Validate, normalize, and create a saved search     |
+| `GET`    | `/api/saved-searches/[id]`         | Get one owned saved search                         |
+| `PATCH`  | `/api/saved-searches/[id]`         | Rename, change filters, or change alert preference |
+| `DELETE` | `/api/saved-searches/[id]`         | Delete one owned saved search and its matches      |
+| `GET`    | `/api/saved-searches/[id]/matches` | List matched listings for the owned search         |
 
 Responses must include the derived effective state. APIs must never accept `reviewIssues` or effective
 state directly from clients.
@@ -351,7 +375,7 @@ Expected errors:
 - `400` for malformed or unsupported filters
 - `401` without an active session
 - `404` for missing or non-owned saved searches, avoiding ownership disclosure
-- `409` only when a defined uniqueness rule is violated
+- no `409` is required for saved-search names because names are not unique
 
 Shared request and response schemas belong in `shared/schemas/`.
 
@@ -374,11 +398,12 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-  Publish["Listing transitions to published"] --> Commit["Persist final listing"]
+  Publish["Listing becomes published or matching fields change"] --> Commit["Persist final listing"]
   Commit --> Service["Reverse-match service"]
   Service --> Eligible["Load eligible saved searches in batches"]
   Eligible --> Evaluate["Pure matcher"]
   Evaluate -->|Match| Insert["Insert match on conflict do nothing"]
+  Evaluate -->|No longer matches| Cancel["Cancel pending or failed notification"]
   Evaluate -->|No match| Skip["No action"]
   Evaluate -->|Invalid search| Review["Record review issues"]
   Insert --> Matches[("saved_search_matches")]
@@ -412,9 +437,15 @@ flowchart TD
   published listing.
 - Notification workers must claim rows atomically, such as with a transaction and `FOR UPDATE SKIP
 LOCKED`, before delivery.
-- Rows stuck in `processing` must become eligible for retry after a defined timeout.
+- Rows stuck in `processing` for more than 10 minutes become eligible for retry.
 - Retry attempts must use bounded exponential backoff and a configurable maximum attempt count.
+- The default retry policy is 5 attempts with retry delays of 1 minute, 5 minutes, 30 minutes, 2
+  hours, and 12 hours.
 - Exhausted notifications remain visible as failed; they must not be deleted automatically.
+- Workers claim notification jobs with a transaction that selects eligible rows using `FOR UPDATE SKIP
+LOCKED`, marks them `processing`, delivers email, and then records `sent` or `failed`.
+- The production scheduler only needs to wake the worker or command that processes eligible
+  `saved_search_matches` rows. It does not need to store job state outside Postgres.
 
 For the initial release, reverse matching may run immediately after publication. If publish latency or
 reliability becomes unacceptable, move invocation to a durable Postgres outbox without changing the
@@ -474,7 +505,7 @@ database inspection alone.
 - filter normalization and version validation
 - price conversion and inclusive boundaries
 - exact and `gte` bedroom and bathroom matching
-- location and keyword case-insensitive behavior
+- canonical query case-insensitive behavior
 - availability-date boundaries and missing dates
 - boolean, select, and multi-select custom-field matching
 - unsupported custom-field types
@@ -487,7 +518,9 @@ database inspection alone.
 - saved-search CRUD and ownership isolation
 - validation against current custom-field definitions
 - publication creates expected match rows
+- updates to already-published listings create new match rows when matching-relevant fields change
 - drafts and archived listings create no matches
+- archiving a listing cancels pending or failed notification rows
 - disabled and needs-review searches are skipped
 - rerunning matching does not create duplicates
 - custom-field mutation audits only affected saved searches
@@ -499,7 +532,7 @@ database inspection alone.
 
 - save and reapply listing filters
 - enable and pause an alert
-- publish a matching listing and expose or deliver the match
+- publish a matching listing, show the match in-app, and send the alert email
 - display review guidance after an incompatible custom-field change
 - correct a saved search and restore its effective state
 
@@ -511,7 +544,7 @@ database inspection alone.
 4. Deploy saved-search CRUD and management UI.
 5. Deploy reverse matching with notification delivery disabled or in a non-sending mode.
 6. Validate match quality and operational metrics using test accounts.
-7. Enable in-app match visibility and/or email delivery.
+7. Enable in-app match visibility and email delivery.
 8. Deploy custom-field audit and review UI before administrators can unknowingly invalidate active
    alerts.
 
@@ -524,7 +557,7 @@ saved searches and match history.
 2. **CRUD API:** repositories, services, endpoints, ownership, and custom-field validation.
 3. **Saved-search UI:** save, load, rename, delete, and alert preference.
 4. **Reverse matching:** pure matcher, publication orchestration, match persistence, and tests.
-5. **Alert and match UI:** effective state, review indication, and optional matched-listing visibility.
+5. **Alert and match UI:** effective state, review indication, and matched-listing visibility.
 6. **Custom-field audit:** affected-search lookup, validation, review issues, and correction flow.
 7. **Notification delivery:** worker, concurrency control, retries, email, and delivery state.
 8. **Scheduling and operations:** production invocation, metrics, logging, and runbook.
@@ -546,15 +579,17 @@ OpenSearch is not free operationally merely because its software license is free
 decision must account for hosting, availability, indexing consistency, monitoring, and fallback
 behavior.
 
-## 22. Open Product Decisions
+## 22. Remaining Deployment Decisions
 
-The following decisions should be resolved before their related delivery chunks begin:
+The product decisions above are resolved for the first release: matches are visible in-app and sent by
+email, already-published listing updates can create matches, saved-search names are not unique,
+`search` and `location` inputs normalize into one canonical `query`, and number, date, and text
+custom-field alert operators are out of scope.
 
-- Whether matched listings are visible in-app, emailed, or both in the first release.
-- Whether an update to an already-published listing can create new matches.
-- The production scheduler or worker platform for notifications.
-- Maximum notification attempts and retry timing.
-- Saved-search name uniqueness rules, if any.
-- Whether `location` and `search` remain separate saved criteria or are consolidated to match the
-  current listing service behavior.
-- Whether number, date, and text custom fields need alert operators in the first release.
+The remaining deployment decisions are:
+
+- Select the production scheduler or worker platform after the hosting environment is known. Common
+  options include Vercel Cron, Render cron, AWS EventBridge, a Kubernetes CronJob, or an existing
+  background-worker process.
+- Confirm acceptable email delivery latency, such as within 5 minutes of publication versus a less
+  frequent scheduled interval.
