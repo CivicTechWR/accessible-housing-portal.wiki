@@ -23,7 +23,7 @@ review system, notification workflow, security controls, testing, and rollout pl
 - Match newly published listings and match-relevant updates to already-published listings against
   eligible saved searches.
 - Prevent duplicate matches and duplicate notifications.
-- Support built-in listing filters and public, filterable boolean admin-configured custom fields.
+- Support built-in listing filters and supported admin-configured custom fields.
 - Detect when custom-field changes make a saved search invalid.
 - Explain invalid filters to the user and pause affected alerts until corrected.
 - Keep matching logic isolated so another implementation, such as OpenSearch percolator, can replace
@@ -37,22 +37,17 @@ review system, notification workflow, security controls, testing, and rollout pl
 - Alerting on draft or archived listings.
 - SMS or push notifications.
 - Daily or weekly digest scheduling in the initial release.
-- Saved-search criteria for non-boolean custom fields, including `select`, `multi_select`, `number`,
-  `date`, and `text`.
-- Option-level custom-field review for saved searches.
 
 ### 3.1 Non-Goal Rationale
 
 | Non-goal                                                 | Reason                                                                                                                                                | Related area                                                                                                                                         |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenSearch integration or OpenSearch percolator          | The expected initial volume does not justify a second datastore, and the product API can be kept independent of the matching implementation.          | [Postgres for the Initial Implementation](#61-postgres-for-the-initial-implementation), [OpenSearch Reconsideration](#21-opensearch-reconsideration) |
+| OpenSearch integration or OpenSearch percolator          | The expected initial volume does not justify a second datastore, and the product API can be kept independent of the matching implementation.          | [Postgres for the Initial Implementation](#61-postgres-for-the-initial-implementation), [OpenSearch Reconsideration](#214-opensearch-reconsideration) |
 | Replacing the existing listing search implementation     | Saved searches should match the existing user-facing listing-search behavior instead of introducing a parallel search experience in the first pass.   | [Canonical Filter Contract](#8-canonical-filter-contract), [Matching Semantics](#9-matching-semantics)                                               |
-| Relevance ranking, stemming, synonyms, or typo tolerance | The MVP is deterministic alert matching, not search-quality expansion. These features would change match expectations and are better evaluated later. | [Matching Semantics](#9-matching-semantics), [OpenSearch Reconsideration](#21-opensearch-reconsideration)                                            |
+| Relevance ranking, stemming, synonyms, or typo tolerance | The MVP is deterministic alert matching, not search-quality expansion. These features would change match expectations and are better evaluated later. | [Matching Semantics](#9-matching-semantics), [OpenSearch Reconsideration](#214-opensearch-reconsideration)                                           |
 | Alerting on draft or archived listings                   | Alerts should only notify users about public, actionable listings. Draft and archived listings are not eligible for new matches.                      | [Reverse Matching](#72-reverse-matching), [Consistency and Failure Handling](#14-consistency-and-failure-handling)                                   |
 | SMS or push notifications                                | The first release uses the existing email provider and in-app match visibility. Additional channels require separate consent, templates, and retries. | [Current System Context](#5-current-system-context), [Notification Delivery](#74-notification-delivery)                                              |
 | Daily or weekly digest scheduling in the initial release | The first release creates durable per-listing matches and sends alert emails from the queue. Digest batching can be layered on later if needed.       | [Separate Matching from Delivery](#64-separate-matching-from-delivery), [Remaining Deployment Decisions](#22-remaining-deployment-decisions)         |
-| Non-boolean custom-field saved-search criteria           | The current listing filter experience uses boolean custom-field features. Supporting additional custom-field types requires operator, option, and invalidation rules that are better added after the core alert flow is proven. | [Custom-Field Scope for V1](#66-custom-field-scope-for-v1), [Custom-Field Semantics](#91-custom-field-semantics) |
-| Option-level custom-field review                         | Boolean custom fields do not have selectable options. Option-level review becomes necessary only when `select` or `multi_select` fields become saved-search eligible. | [Review Issue Shape](#101-review-issue-shape), [Audit Triggers](#102-audit-triggers) |
 
 ## 4. Terminology
 
@@ -137,16 +132,20 @@ future optimization may compute a canonical filter hash to batch evaluation for 
 or introduce separate `saved_search_definitions` and `saved_search_subscriptions` tables if measured
 volume warrants it.
 
-### 6.6 Custom-Field Scope for V1
+### 6.6 DDIA Framing: Source Data and Derived Data
 
-The first release supports saved-search criteria for built-in filters and public, filterable boolean
-custom fields only. Other custom-field types are intentionally out of scope for V1 saved-search
-criteria.
+Following the terminology from *Designing Data-Intensive Applications*, the MVP should keep a clear
+boundary between source-of-truth records and derived data.
 
-This is an implementation scope limit, not a product API dead end. Saved filters remain versioned,
-and custom-field validation and matching should stay behind dedicated helpers so later releases can
-add `select`, `multi_select`, `number`, or `date` criteria without changing saved-search ownership,
-alert preferences, match history, or notification delivery.
+Listings, properties, users, custom-field definitions, saved-search filters, and alert preferences
+are source-of-truth data. Alert matches are derived data: they are a materialized result of evaluating
+saved-search criteria against listing state. Review issues are also derived from saved-search filters
+and current custom-field definitions, but they are persisted so the product can explain invalid
+filters and gate matching without recalculating every time.
+
+Persisted derived data must be idempotently rebuildable. Reprocessing a listing, rerunning a
+custom-field audit, or replaying future outbox events must converge on the same match and review
+state rather than appending duplicates.
 
 ## 7. Functional Requirements
 
@@ -186,16 +185,15 @@ alert preferences, match history, or notification delivery.
 
 ### 7.3 Custom-Field Review
 
-- Only public, filterable boolean custom fields can be saved as alert criteria in V1.
-- Saved criteria reference stable custom-field keys, never display labels.
+- Only public and filterable custom fields can be saved as alert criteria.
+- Saved criteria reference stable custom-field keys and stable option values, never display labels.
 - Relevant custom-field changes trigger an audit of saved searches that reference the changed key.
 - Invalid saved searches receive one or more structured review issues.
 - A search with review issues remains visible and editable but cannot generate matches.
 - Updating a saved search revalidates all filters against current definitions.
 - A valid update clears all resolved review issues.
-- Renaming a field label does not trigger review when the stable key is unchanged.
-- Future support for `select` or `multi_select` fields must add stable option values and option-level
-  review rules.
+- Renaming a field label or option label does not trigger review when stable keys and values are
+  unchanged.
 
 ### 7.4 Notification Delivery
 
@@ -224,7 +222,7 @@ type SavedSearchFiltersV1 = {
   bathrooms?: { value: number; operator: "eq" | "gte" };
   availableBy?: string;
   accessibility?: boolean;
-  customFields?: Record<string, boolean>;
+  customFields?: Record<string, boolean | string | string[]>;
 };
 ```
 
@@ -237,19 +235,13 @@ Normalization requirements:
 - convert dollar values to integer cents
 - reject negative or unsafe numeric values
 - convert UI values such as `2+` to `{ value: 2, operator: "gte" }`
-- deduplicate and deterministically order multi-value built-in filters
+- deduplicate and deterministically order multi-value filters
 - reject invalid ISO dates
 - omit `customFields` when empty
-- reject custom-field values that are not boolean
-- reject custom-field keys whose current definition is not public, filterable, and boolean
 - reject unknown top-level keys and unsupported custom-field types
 - increment `version` only for a breaking persisted-filter change
 
 Existing saved rows must be migrated or lazily upgraded before they can become alert-enabled.
-
-Future custom-field support may expand the accepted criteria through either an additive schema change
-or a new `version` value. If richer custom-field filters require explicit operators, define a new
-versioned shape rather than overloading boolean V1 semantics.
 
 ## 9. Matching Semantics
 
@@ -277,21 +269,17 @@ behavioral drift.
 
 ### 9.1 Custom-Field Semantics
 
-| Field type     | V1 alert behavior                   | Future note                                      |
-| -------------- | ----------------------------------- | ------------------------------------------------ |
-| `boolean`      | Exact equality                      | In scope now                                     |
-| `select`       | Not supported in the first release  | May support exact option-value matching later    |
-| `multi_select` | Not supported in the first release  | May support `contains_all` or `contains_any` later |
-| `number`       | Not supported in the first release  | May support comparison operators later           |
-| `date`         | Not supported in the first release  | May support before, after, or on operators later |
-| `text`         | Not supported in the first release  | Requires a separate product and search decision  |
+| Field type     | Initial alert behavior                      |
+| -------------- | ------------------------------------------- |
+| `boolean`      | Exact equality                              |
+| `select`       | Listing value equals the saved option value |
+| `multi_select` | Listing contains all saved option values    |
+| `number`       | Not supported in the first release          |
+| `date`         | Not supported in the first release          |
+| `text`         | Not supported in the first release          |
 
 Attempting to save an unsupported custom-field type returns a validation error. Existing searches
 that become unsupported receive a review issue.
-
-Boolean-only logic must be isolated in custom-field validation and matching helpers. Saved-search
-management, alert preferences, match persistence, and notification delivery should not depend on
-custom fields being boolean-only.
 
 ## 10. Review System
 
@@ -306,18 +294,16 @@ type SavedSearchReviewIssue = {
     | "custom_field_not_public"
     | "custom_field_not_filterable"
     | "custom_field_type_changed"
+    | "custom_field_option_removed"
     | "invalid_filter_format"
     | "unsupported_filter";
   fieldKey?: string;
+  values?: string[];
 };
 ```
 
 The database stores codes and context, not user-facing sentences. The UI maps codes to current,
 localizable messages. Review context must not contain secrets or unnecessary user data.
-
-Future support for option-backed custom fields may add option-level review issues such as
-`custom_field_option_removed` and contextual option values. V1 does not emit option-level issues
-because boolean custom fields do not have selectable options.
 
 ### 10.2 Audit Triggers
 
@@ -326,7 +312,8 @@ Audit affected saved searches when an administrator:
 - deletes a custom-field definition
 - changes a field from public to private
 - changes a field from filterable to non-filterable
-- changes the field type away from `boolean`
+- changes the field type incompatibly
+- removes or changes a stable select option value
 
 The audit locates affected rows through the predictable JSON path:
 
@@ -337,9 +324,6 @@ filters->'customFields' ? :fieldKey
 The custom-field mutation and saved-search audit should occur in one database transaction where the
 current repository boundaries permit it. At minimum, the audit operation must be idempotent and
 retryable.
-
-When `select` or `multi_select` fields become saved-search eligible, audits must also handle removed
-or changed stable option values.
 
 ### 10.3 User Resolution Flow
 
@@ -371,22 +355,25 @@ digest design.
 
 Add a table with:
 
-| Column                         | Type        | Requirement                                              |
-| ------------------------------ | ----------- | -------------------------------------------------------- |
-| `id`                           | uuid        | Primary key, generated by default                        |
-| `saved_search_id`              | uuid        | Not null, FK to `saved_searches`, cascade delete         |
-| `listing_id`                   | uuid        | Not null, FK to `listings`, cascade delete               |
-| `matched_at`                   | timestamptz | Not null, default now                                    |
-| `notification_status`          | enum        | `pending`, `processing`, `sent`, `failed`, or `canceled` |
-| `notification_attempts`        | integer     | Not null, default `0`                                    |
-| `next_notification_attempt_at` | timestamptz | Nullable retry time                                      |
-| `notified_at`                  | timestamptz | Nullable delivery time                                   |
-| `notification_error`           | text        | Nullable sanitized error summary                         |
+| Column                                   | Type        | Requirement                                              |
+| ---------------------------------------- | ----------- | -------------------------------------------------------- |
+| `id`                                     | uuid        | Primary key, generated by default                        |
+| `saved_search_id`                        | uuid        | Not null, FK to `saved_searches`, cascade delete         |
+| `listing_id`                             | uuid        | Not null, FK to `listings`, cascade delete               |
+| `matched_at`                             | timestamptz | Not null, default now                                    |
+| `notification_status`                    | enum        | `pending`, `processing`, `sent`, `failed`, or `canceled` |
+| `notification_attempts`                  | integer     | Not null, default `0`                                    |
+| `next_notification_attempt_at`           | timestamptz | Nullable retry time                                      |
+| `notification_processing_started_at`     | timestamptz | Nullable processing lease start time                     |
+| `notification_claim_token`               | uuid        | Nullable worker claim token                              |
+| `notified_at`                            | timestamptz | Nullable delivery time                                   |
+| `notification_error`                     | text        | Nullable sanitized error summary                         |
 
 Constraints and indexes:
 
 - unique constraint on (`saved_search_id`, `listing_id`)
 - index on (`notification_status`, `next_notification_attempt_at`)
+- index on (`notification_status`, `notification_processing_started_at`) for processing lease expiry
 - index on `listing_id` if publication reconciliation queries require it
 
 Do not duplicate `user_id` on the match row. Ownership is authoritative through `saved_search_id`.
@@ -394,6 +381,28 @@ Do not duplicate `user_id` on the match row. Ownership is authoritative through 
 `saved_search_matches` also acts as the notification job table. Rows in `pending` or retryable
 `failed` state are eligible for worker claiming. Rows in `canceled` are retained for auditability and
 in-app history, but are not delivered by email.
+
+### 11.3 Source-of-Truth and Derived Data Classification
+
+| Table or state                                  | Classification                                  | Notes                                                                                  |
+| ----------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `users`                                         | Source of truth                                 | Authoritative identity, ownership, and notification recipient lookup.                  |
+| `properties`                                    | Source of truth                                 | Authoritative property details used by listing search and matching.                    |
+| `listings`                                      | Source of truth                                 | Authoritative listing state and match-relevant fields.                                 |
+| `listing_images`                                | Source of truth                                 | Authoritative listing media; not match-relevant for the MVP.                           |
+| `listing_field_definitions`                     | Source of truth                                 | Authoritative custom-field keys, types, visibility, filterability, and options.        |
+| `saved_listings`                                | Source of truth                                 | Authoritative user bookmark relationship, unrelated to saved-search alert derivation.  |
+| `saved_searches.name`                           | Source of truth                                 | User-authored label.                                                                   |
+| `saved_searches.filters`                        | Source of truth                                 | Authoritative normalized search criteria.                                              |
+| `saved_searches.alerts_enabled`                 | Source of truth                                 | Authoritative user alert preference.                                                   |
+| `saved_searches.review_issues`                  | Persisted derived data                          | Derived from filters plus current custom-field definitions; must be recomputable.      |
+| Effective state                                 | Derived data, not persisted                     | Derived from `alerts_enabled` and `review_issues`.                                     |
+| `saved_search_matches` match relationship       | Persisted derived data                          | Materialized result of evaluating listings against saved searches.                     |
+| `saved_search_matches.notification_*` columns   | Operational delivery state                      | Authoritative state for this application's email workflow.                             |
+
+Do not treat `saved_search_matches` as immutable source data. If matching semantics change or data is
+repaired, the table may need reconciliation or rebuild logic. Sent notification records remain
+historical delivery records even if a later reconciliation determines the listing no longer matches.
 
 ## 12. API Requirements
 
@@ -470,28 +479,79 @@ flowchart TD
 
 ## 14. Consistency and Failure Handling
 
+### 14.1 Transaction Boundaries
+
+- Saved-search create and update operations must validate, normalize, validate custom fields, write
+  `saved_searches`, and clear resolved `review_issues` in one database transaction.
+- Listing publication and listing updates must commit the final listing state before reverse matching
+  evaluates it. Reverse matching must not run against uncommitted draft state.
+- Reverse matching may run immediately after the listing transaction commits for the MVP. A
+  reverse-matching failure must not roll back or unpublish an otherwise valid listing.
+- Custom-field mutations should update the definition and audit affected saved searches in one
+  database transaction where repository boundaries permit it. If that is not practical, the audit
+  operation must be idempotent, retryable, and safe to resume after partial completion.
+- Notification workers must claim rows in a short database transaction, commit the claim, send email
+  outside the transaction, and then record `sent` or `failed` in a follow-up transaction. The database
+  transaction must not remain open while calling the email provider.
+
+### 14.2 Idempotency Keys
+
 - Match creation must use `INSERT ... ON CONFLICT DO NOTHING` or equivalent behavior.
+- The match idempotency key is the unique pair (`saved_search_id`, `listing_id`).
+- Notification delivery should use `saved_search_matches.id` as the provider-level idempotency key or
+  stable application message identifier when the email provider supports it.
+- Custom-field audit issue generation must deduplicate issues by logical identity:
+  (`saved_search_id`, issue `code`, `fieldKey`, and `values`).
+- Reconciliation commands must be safe to rerun for the same listing ID after partial failure.
+
+### 14.3 Reverse Matching and Reconciliation
+
 - Matching must be safe to rerun for a listing after partial failure.
 - A reverse-matching failure must not unpublish an otherwise valid listing.
 - Failures must be logged with the listing ID and run summary, without saved filter contents that may
   contain user-derived text.
 - The system must expose a server-side command or service entry point to reconcile matches for a
   published listing.
+
+When a matching run creates or cancels rows, it should evaluate the current committed listing state.
+If a saved search changes while a matching run is evaluating it, the insert should either verify the
+saved-search row is still at the evaluated `updated_at` value or accept eventual correction by a later
+reconciliation run. The MVP should prefer the `updated_at` guard to avoid creating matches from stale
+user criteria.
+
+### 14.4 Notification Retry Behavior
+
 - Notification workers must claim rows atomically, such as with a transaction and `FOR UPDATE SKIP
 LOCKED`, before delivery.
+- Claiming should write a processing lease timestamp and, where practical, a claim token so stale
+  workers cannot overwrite the result of a newer claim.
 - Rows stuck in `processing` for more than 10 minutes become eligible for retry.
 - Retry attempts must use bounded exponential backoff and a configurable maximum attempt count.
 - The default retry policy is 5 attempts with retry delays of 1 minute, 5 minutes, 30 minutes, 2
   hours, and 12 hours.
 - Exhausted notifications remain visible as failed; they must not be deleted automatically.
 - Workers claim notification jobs with a transaction that selects eligible rows using `FOR UPDATE SKIP
-LOCKED`, marks them `processing`, delivers email, and then records `sent` or `failed`.
+LOCKED` and marks them `processing`. Email delivery occurs after that claim transaction commits.
+  Workers then record `sent` or `failed` in a separate transaction.
+- Without email-provider idempotency, delivery is at-least-once. If the provider accepts the message
+  but the database update to `sent` fails, a retry may send a duplicate email.
 - The production scheduler only needs to wake the worker or command that processes eligible
   `saved_search_matches` rows. It does not need to store job state outside Postgres.
 
 For the initial release, reverse matching may run immediately after publication. If publish latency or
 reliability becomes unacceptable, move invocation to a durable Postgres outbox without changing the
 matcher or match tables.
+
+### 14.5 Race Conditions
+
+| Race condition                                       | Risk                                                                            | Required mitigation                                                                                 |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Listing changes while matching is running            | A stale listing snapshot creates or preserves an incorrect match.               | Evaluate a committed snapshot and reconcile by listing ID; consider checking listing `updated_at`.   |
+| Listing is archived while notification is processing | A user may receive email for a listing that is no longer actionable.            | Check listing status after claim and before send; cancel only `pending` and retryable `failed` rows. |
+| Saved search changes while matching is running       | Old criteria may create a match after the user changed filters or paused alerts. | Guard inserts with the evaluated saved-search `updated_at` or rerun reconciliation.                  |
+| Saved search is deleted while worker is processing   | A notification may be sent after deletion.                                      | Join back to `saved_searches` and `users` immediately before send; cascade deletes pending rows.     |
+| Custom-field audit races with matching               | Invalid custom-field criteria may be treated as eligible.                       | Revalidate custom-field criteria during matching and mark malformed searches for review.             |
+| Processing lease expires while worker is still alive | Two workers may attempt to send the same notification.                          | Use conservative lease durations and claim tokens; record results only for the current claim.        |
 
 ## 15. Security and Privacy
 
@@ -536,6 +596,9 @@ Record structured summaries for:
 - reverse-match runs: listing ID, evaluated count, match count, invalid count, duration, and outcome
 - custom-field audits: field key, affected count, invalid count, duration, and outcome
 - notification processing: claimed, sent, failed, retried, and exhausted counts
+- notification delivery leases: expired processing rows, reclaimed rows, and stale claim-token writes
+- future outbox processing, if introduced: event age, claim count, success count, retry count, and
+  dead-letter count
 
 Do not log full filter values or message bodies. Operational failures must be discoverable without
 database inspection alone.
@@ -549,9 +612,8 @@ database inspection alone.
 - exact and `gte` bedroom and bathroom matching
 - canonical query case-insensitive behavior
 - availability-date boundaries and missing dates
-- boolean custom-field matching
+- boolean, select, and multi-select custom-field matching
 - unsupported custom-field types
-- non-boolean custom-field criteria are rejected or marked for review
 - all defined review issue conditions
 - derived effective state
 - notification retry-state transitions
@@ -570,6 +632,9 @@ database inspection alone.
 - valid saved-search update clears review issues
 - match deletion follows saved-search and listing deletion
 - notification claiming prevents concurrent processing
+- stale saved-search updates do not create matches from old criteria when guarded by `updated_at`
+- notification processing leases prevent stale workers from overwriting newer claim results
+- provider-level notification idempotency key, when supported, is derived from `saved_search_matches.id`
 
 ### 18.3 End-to-End Tests
 
@@ -594,6 +659,22 @@ database inspection alone.
 Rollback must be possible by disabling alert matching and notification processing while retaining
 saved searches and match history.
 
+### 19.1 Volume Growth Migration Path
+
+If measured volume outgrows immediate post-publication matching, migrate in this order:
+
+1. Add structured timing and queue-age dashboards before changing architecture.
+2. Add a Postgres transactional outbox for listing published and match-relevant updated events.
+3. Move reverse matching from the publication request path to an outbox worker while keeping the same
+   matcher and `saved_search_matches` table.
+4. Partition worker processing by listing ID or saved-search batch if a single worker cannot keep up.
+5. Add a canonical filter hash to batch identical saved-search criteria and reduce duplicate
+   evaluation.
+6. Consider separate `saved_search_definitions` and `saved_search_subscriptions` tables only after
+   identical-filter batching shows meaningful benefit.
+7. Reconsider OpenSearch percolator or another stream-fed search index only if measured Postgres
+   matching, batching, and outbox processing cannot meet latency or search-quality requirements.
+
 ## 20. Reviewable Delivery Chunks
 
 1. **Contracts and schema:** normalized filter contract, review issues, schema changes, and migration.
@@ -608,7 +689,71 @@ saved searches and match history.
 
 The pure matcher is a task within the reverse-matching delivery chunk, not a separate product issue.
 
-## 21. OpenSearch Reconsideration
+## 21. Scaling Architecture Alternatives
+
+### 21.1 Fanout-on-Write
+
+Fanout-on-write is the recommended MVP design. When a listing is published or match-relevant fields
+change, the system evaluates that listing against eligible saved searches and materializes matching
+rows in `saved_search_matches`.
+
+Benefits:
+
+- match history and in-app alert visibility are cheap to read
+- notification delivery can run from durable Postgres state
+- duplicate prevention is simple through (`saved_search_id`, `listing_id`)
+- reconciliation can rerun by listing ID after partial failure
+
+Costs:
+
+- publication or post-publication processing does work proportional to eligible saved searches
+- hot listings may create many match rows at once
+- matching latency must be monitored as alert volume grows
+
+### 21.2 Fanout-on-Read
+
+Fanout-on-read would store only saved-search definitions and compute matching listings when a user
+opens the saved search or alert page.
+
+Benefits:
+
+- little or no write amplification when listings are published
+- no match table is required for read-only saved searches
+
+Costs:
+
+- email alerts still require a background scan to discover recipients
+- durable "already notified" state must be stored somewhere
+- user-facing reads become more expensive and harder to cache consistently
+- historical match visibility is harder to explain after listings or filters change
+
+Fanout-on-read is not recommended for alert delivery. It may still be useful for non-alert saved
+searches if the product later wants live result counts without storing match rows.
+
+### 21.3 Stream Processing and Outbox
+
+A stream-processing design would write listing-change events to a durable outbox or event log and let
+one or more consumers maintain derived data such as `saved_search_matches`.
+
+Benefits:
+
+- listing publication latency is isolated from matching work
+- consumers can be scaled, partitioned, retried, and replayed
+- derived data can be rebuilt from source tables and events
+- the same event stream can support future analytics or indexing consumers
+
+Costs:
+
+- additional operational complexity
+- more moving parts to monitor and recover
+- eventual consistency becomes more visible to users and operators
+
+The first migration step, if volume grows, should be a Postgres transactional outbox. The publication
+transaction writes the final listing state and an outbox event together. A worker claims outbox events
+and calls the same reverse-matching service. This preserves the MVP matcher, match table, and product
+API while moving work off the publication request path.
+
+### 21.4 OpenSearch Reconsideration
 
 OpenSearch percolator implements the same reverse-search concept by storing queries and testing new
 documents against them. Consider it later if:
@@ -620,7 +765,8 @@ documents against them. Consider it later if:
 
 OpenSearch is not free operationally merely because its software license is free. A production
 decision must account for hosting, availability, indexing consistency, monitoring, and fallback
-behavior.
+behavior. Adopt it only after measuring that simpler Postgres batching, an outbox worker, and
+canonical-filter batching are insufficient or no longer match product requirements.
 
 ## 22. Remaining Deployment Decisions
 
