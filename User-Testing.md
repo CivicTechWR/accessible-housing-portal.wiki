@@ -44,7 +44,7 @@ and community organizations.
 Pay attention to the search and filters, listing details, accessibility information, application
 steps, and anything missing that you would normally need.
 
-[Complete the housing searcher feedback form](https://docs.google.com/forms/d/e/1FAIpQLSc0vwajRCrZUHKEQL_leB_Uz0iujGcY2iYb4AYwOldoeeJ6kQ/viewform)
+[Complete the housing searcher feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdnDWGltgAk5DsoZ3fCNy1hIo-4rI4VxJYztFzff2ZzaD1DjQ/viewform?usp=header)
 
 ## Housing lister track
 
@@ -62,7 +62,7 @@ rental listings.
 Pay attention to what information you have available, which fields are difficult to complete, how
 clear the accessibility features are, and whether this process fits your existing workflow.
 
-[Complete the housing lister feedback form](https://docs.google.com/forms/d/e/1FAIpQLScpd2-Peo7yWuj48A8AnMOEJScJoc9SysgDYVkOQ_Ekvx-W0Q/viewform)
+[Complete the housing lister feedback form](https://docs.google.com/forms/d/e/1FAIpQLSen_xGzR4Ok-kfekYezBU-YSkNFb_yUKwXtSjXYZLuoGWVLzQ/viewform?usp=header)
 
 ## Admin track
 
@@ -80,7 +80,7 @@ This track is for people who will manage users, roles, permissions, and custom l
 Pay attention to whether roles and permissions are understandable, whether actions are easy to find,
 and how clearly field visibility affects listing creation and display.
 
-[Complete the admin feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdBElKYLl-W87uMcroTIv7mKuVgEedJ4hu0TFT5CjVD6V9lSg/viewform)
+[Complete the admin feedback form](https://docs.google.com/forms/d/e/1FAIpQLSeTjczK1q3k6w1OfBOUk4RdUPt4Le-vWfLlf9VF464Un6iAlA/viewform?usp=header)
 
 ## Guidance for facilitators
 
