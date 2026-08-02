@@ -6,7 +6,7 @@ the tester makes mistakes.
 
 ## Before testing day
 
-**DM the project team in our channel with the email address you want to use for testing.** We need
+** [DM the [#project-accessible-housing](https://civictechwr.slack.com/archives/C0A78C4TCUT)](https://join.slack.com/t/civictechwr/shared_invite/zt-45qkppi50-w~dUMiQtJ6M~whdZDhH_lw) with the email address you want to use for testing.** We need
 your email so we can invite you to the platform. Please send it by DM rather than posting it
 publicly in the channel.
 
