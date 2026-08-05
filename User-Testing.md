@@ -6,11 +6,8 @@ the tester makes mistakes.
 
 ## Before testing day
 
-When your invite arrives:
-
-1. Accept the invitation and confirm that you can sign in.
-2. Bring a laptop or other device you normally use to browse the web.
-3. Let the team know if you use assistive technology or need an accommodation. This is optional,
+1. Bring a laptop or other device you normally use to browse the web.
+2. Let the team know if you use assistive technology or need an accommodation. This is optional,
    but it helps us prepare.
 
 ## How a session works
@@ -21,7 +18,7 @@ Allow about 30–45 minutes.
 2. Complete the tasks for that track using **test information only**.
 3. Think aloud as you work. Say what you expect to happen, what you are looking for, and anything
    that feels confusing.
-4. Submit the feedback form for your track before the session ends.
+4. Before the session ends, share your feedback in the [#project-accessible-housing-bridge](https://civictechwr.slack.com/archives/C0A78C4TCUT) Slack channel.
 
 You can stop, take a break, or skip a question at any time.
 
@@ -52,7 +49,7 @@ rental listings.
    features in mind.
 2. Create and publish a listing.
 3. Change some information and edit the listing.
-4. Take the listing off the rental market, then delete or archive it.
+4. Delete the listing from My Listings, then confirm that it is no longer publicly visible.
 
 Pay attention to what information you have available, which fields are difficult to complete, how
 clear the accessibility features are, and whether this process fits your existing workflow.
@@ -67,9 +64,9 @@ This track is for people who will manage users, roles, permissions, and custom l
 1. Send a user invite using the role, permissions, and **test email address provided by the
    facilitator**.
 2. Open the custom fields dashboard.
-3. Create a new field.
+3. Create a new field in an existing category.
 4. Edit an existing field.
-5. Create a new category and add a field to it.
+5. Add another custom field and create a new category for it using the Category field.
 
 Pay attention to whether roles and permissions are understandable, whether actions are easy to find,
 and how clearly field visibility affects listing creation and display.
@@ -84,7 +81,5 @@ and how clearly field visibility affects listing creation and display.
 - Record visible accessibility barriers, confusing language, missing information, dead ends, and
   unexpected behaviour.
 - Never ask a tester to enter real client, tenant, property, or other sensitive information.
-- Leave enough time at the end for the tester to submit the appropriate feedback form.
+- Leave enough time at the end for the tester to share their feedback in the [#project-accessible-housing-bridge](https://civictechwr.slack.com/archives/C0A78C4TCUT) Slack channel.
 
-The source forms are also available in the
-[user testing feedback folder](https://drive.google.com/drive/folders/1WWn0VEq3wcMdYufjcDS6y8hQBxBDQLmI).
