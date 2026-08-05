@@ -6,10 +6,6 @@ the tester makes mistakes.
 
 ## Before testing day
 
-** [DM the [#project-accessible-housing](https://civictechwr.slack.com/archives/C0A78C4TCUT)](https://join.slack.com/t/civictechwr/shared_invite/zt-45qkppi50-w~dUMiQtJ6M~whdZDhH_lw) with the email address you want to use for testing.** We need
-your email so we can invite you to the platform. Please send it by DM rather than posting it
-publicly in the channel.
-
 When your invite arrives:
 
 1. Accept the invitation and confirm that you can sign in.
@@ -44,7 +40,6 @@ and community organizations.
 Pay attention to the search and filters, listing details, accessibility information, application
 steps, and anything missing that you would normally need.
 
-[Complete the housing searcher feedback form](https://docs.google.com/forms/d/e/1FAIpQLSdnDWGltgAk5DsoZ3fCNy1hIo-4rI4VxJYztFzff2ZzaD1DjQ/viewform?usp=header)
 
 ## Housing lister track
 
@@ -62,7 +57,6 @@ rental listings.
 Pay attention to what information you have available, which fields are difficult to complete, how
 clear the accessibility features are, and whether this process fits your existing workflow.
 
-[Complete the housing lister feedback form](https://docs.google.com/forms/d/e/1FAIpQLSen_xGzR4Ok-kfekYezBU-YSkNFb_yUKwXtSjXYZLuoGWVLzQ/viewform?usp=header)
 
 ## Admin track
 
@@ -80,7 +74,6 @@ This track is for people who will manage users, roles, permissions, and custom l
 Pay attention to whether roles and permissions are understandable, whether actions are easy to find,
 and how clearly field visibility affects listing creation and display.
 
-[Complete the admin feedback form](https://docs.google.com/forms/d/e/1FAIpQLSeTjczK1q3k6w1OfBOUk4RdUPt4Le-vWfLlf9VF464Un6iAlA/viewform?usp=header)
 
 ## Guidance for facilitators
 
