@@ -1,1 +1,1 @@
-Welcome to the affordable-housing-portal wiki!
+Welcome to the accesible-housing-portal wiki!
